@@ -1,19 +1,9 @@
-﻿# Secretos, claves de replica set y archivos sensibles
+﻿*.pem
 *.key
-rs.key
-*.pem
-.env
-.env.*
-secrets/
-
-# Datos y logs de instancias locales de MongoDB
+keyfile
+keyFile
 data/
 db/
-logs/
+.env
+.env.*
 *.log
-
-# Archivos temporales y del sistema
-*.tmp
-*.bak
-.DS_Store
-Thumbs.db

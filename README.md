@@ -1,108 +1,118 @@
-﻿# Repuestos Express - Proyecto Integrador NoSQL (Bases de Datos III)
+﻿# Repuestos Express — Clúster Replica Set y Operaciones en MongoDB
 
-## 1. Presentacion
+## 1. Descripción del proyecto y dominio
+Sistema de gestión de catálogo y pedidos de repuestos automotores (`repuestos_express`) respaldado por un clúster Replica Set de alta disponibilidad (`rsRepuestos`) con autenticación, roles de acceso, consultas MQL, pruebas de *failover* y transacciones ACID multi-documento.
 
-### Contexto y problema que resuelve
-**Repuestos Express** gestiona el catalogo de repuestos automotores y los pedidos de clientes (talleres mecanicos y particulares) sobre la base `repuestos_express` en **MongoDB**, respaldada por un replica set, transacciones multi-documento y control de acceso por roles.
+## 2. Arquitectura del clúster (`rsRepuestos`)
+Clúster compuesto por 3 nodos:
+- Nodo primario/secundario (`127.0.0.1:27017`)
+- Nodo secundario/primario (`127.0.0.1:27018`)
+- Nodo árbitro (`127.0.0.1:27019`, `arbiterOnly: true`) para desempate de votaciones
 
-### Justificacion del enfoque NoSQL
-- Cada repuesto tiene atributos tecnicos distintos segun su categoria (`frenos`, `suspension`, `refrigeracion`) sin requerir columnas vacias.
-- Agrupa subdocumentos de lectura conjunta (`ficha_tecnica`, `cliente`, `entrega`, `items`) y mantiene referencias hacia `productos` mediante `producto_id`.
+![Arquitectura y estado del clúster](docs/img/arquitectura-rsrepuestos.png)
+- **Qué muestra:** La configuración de los miembros del *replica set* y el estado del clúster.
+- **Qué demuestra:** La topología de 3 nodos con un árbitro que garantiza quórum y elecciones sin almacenar réplicas completas de datos.
 
-## 2. Modelo de datos
+## 3. Modelo de datos, esquema y seguridad (RBAC)
+Bases y colecciones de `repuestos_express` (`productos`, `pedidos`, etc.), usuarios con autenticación (`admin` y `app_repuestos`) y restricción de privilegios según rol.
 
-La base `repuestos_express` utiliza `productos.json` y `pedidos.json` (10 documentos cada una).
+![Estado administrador](docs/img/auth-admin-status.png)
+- **Qué muestra:** Verificación de autenticación y estado con usuario administrador.
+- **Qué demuestra:** Que el acceso administrativo está protegido y requiere credenciales válidas.
 
-### Coleccion `productos`
-- `_id` (`ObjectId`): identificador unico.
-- `codigo` (`String`): codigo del repuesto (`REP-001`, etc.).
-- `nombre` (`String`): nombre comercial.
-- `categoria` (`String`): categoria del repuesto.
-- `precio` (`Number`): precio unitario.
-- `stock` (`Number`): unidades disponibles.
-- `descuento_pct` (`Number`, opcional): porcentaje de descuento promocional.
-- `ficha_tecnica` (`Object`): atributos tecnicos especificos.
-- `compatibilidades` (`Array<String>`): modelos compatibles.
+![Estado usuario de aplicación](docs/img/seguridad-app-repuestos-status.png)
+- **Qué muestra:** Conexión y estado del usuario `app_repuestos` sobre `repuestos_express`.
+- **Qué demuestra:** Que la aplicación opera con su propio usuario acotado a la base del negocio.
 
-### Coleccion `pedidos`
-- `_id` (`ObjectId`): identificador unico.
-- `numero` (`String`): numero de pedido.
-- `estado` (`String`): estado del pedido (`confirmado`, `pendiente`, `despachado`).
-- `total` (`Number`): importe total.
-- `cliente` (`Object`): datos del cliente (`nombre`, `localidad`, `tipo`).
-- `items` (`Array<Object>`): detalle de items (`producto_id`, `cantidad`, `precio_unitario`).
-- `entrega` (`Object`): datos de entrega (`modalidad`, `zona`, `costo_envio`).
+![Control de acceso y seguridad](docs/img/seguridad-acceso.png)
+- **Qué muestra:** Comportamiento frente a operaciones/accesos restringidos.
+- **Qué demuestra:** Que el control de acceso bloquea acciones fuera del alcance del rol.
 
-### Anidar o referenciar y patrones de acceso
-- Se anidan `ficha_tecnica`, `cliente`, `entrega` e `items` porque se leen junto con el documento principal.
-- Se referencia `productos` desde `items[].producto_id` para evitar duplicar el catalogo completo y actualizar el stock de forma centralizada.
-- Los conjuntos de datos de 10 documentos incluyen variaciones entre documentos (como `descuento_pct` opcional, distintas fichas tecnicas y distinta cantidad de items).
+## 4. Consultas MQL (`scripts/consultas.js`)
+Batería de consultas de lectura, filtrado, proyección, límite, actualización y verificación ejecutadas en `mongosh`.
 
-## 3. Cambios en el modelo
+![Consulta 1](docs/img/consulta1.png)
+- **Qué muestra:** Resultado de la consulta 1 en `mongosh`.
+- **Qué demuestra:** Filtrado y proyección de documentos en la colección.
 
-Se unificaron nombres y estructuras de campos (como `cliente.localidad` y `items`) para mantener coherencia con las consultas MQL y la transaccion de descuento de stock y registro de pedidos.
+![Consulta 2](docs/img/consulta2.png)
+- **Qué muestra:** Resultado de la consulta 2.
+- **Qué demuestra:** Búsqueda por criterios específicos del catálogo.
 
-## 4. Arquitectura
+![Consulta 2 (detalle)](docs/img/consulta2-1.png)
+- **Qué muestra:** Salida complementaria de la consulta 2.
+- **Qué demuestra:** Verificación de campos y estructura de los documentos devueltos.
 
-El replica set **`rsRepuestos`** opera con tres instancias locales, autenticacion interna mediante `keyFile` y autorizacion habilitada:
-- Primario (`127.0.0.1:27017`): recibe escrituras y coordina la replicacion.
-- Secundario (`127.0.0.1:27018`): replica datos y es candidato a primario.
-- Arbitro (`127.0.0.1:27019`): aporta voto para el quorum sin almacenar datos.
+![Consulta 3](docs/img/consulta3.png)
+- **Qué muestra:** Resultado de la consulta 3.
+- **Qué demuestra:** Aplicación de condiciones y operadores MQL sobre los datos.
 
-![Arquitectura rsRepuestos](docs/img/arquitectura-rsrepuestos.png)
-*Que muestra y que demuestra:* Muestra los nodos `27017`, `27018` y `27019` de `rsRepuestos`; demuestra la topologia con quorum y tolerancia a fallos.
+![Consulta 4](docs/img/consulta4.png)
+- **Qué muestra:** Resultado de la consulta 4.
+- **Qué demuestra:** Lectura y evaluación de atributos en el conjunto de datos.
 
-## 5. Puesta en marcha
+![Consulta 5](docs/img/consulta5.png)
+- **Qué muestra:** Resultado de la consulta 5.
+- **Qué demuestra:** Recuperación de registros según criterios definidos en `scripts/consultas.js`.
 
-Reemplazar `<PASSWORD_ADMIN>` y `<PASSWORD_APP>` por las credenciales locales sin subir secretos al repositorio:
-1. Preparar `keyFile` fuera del repo y configurar `replication.replSetName: rsRepuestos`, `security.authorization: enabled` y `security.keyFile` en los tres nodos.
-2. Iniciar los tres procesos `mongod` en sus respectivos puertos (`27017`, `27018`, `27019`).
-3. Inicializar `rsRepuestos` y crear `adminUser` (`root` en `admin`) y `app_repuestos` (`readWrite` en `repuestos_express`).
-4. Importar `productos.json` y `pedidos.json` con `mongoimport`.
-5. Ejecutar `scripts/consultas.js` y `scripts/transaccion.js` con `app_repuestos`.
+![Consulta 6](docs/img/consulta6.png)
+- **Qué muestra:** Resultado de actualización con `$set` (`matchedCount` / `modifiedCount`).
+- **Qué demuestra:** Modificación controlada de campos existentes sin sobrescribir todo el documento.
 
-## 6. Consultas MQL
+![Consulta 7](docs/img/consulta7.png)
+- **Qué muestra:** Resultado de la consulta 7 / actualización.
+- **Qué demuestra:** Consistencia de los cambios aplicados en la base.
 
-Todas las consultas estan en `scripts/consultas.js` y se ejecutan con `app_repuestos` sobre `repuestos_express`:
-1. Lectura por coincidencia exacta (`categoria: "frenos"`).
-2. Lectura con operador de comparacion (`stock: { $lt: 5 }`).
-3. Lectura sobre propiedad anidada (`"cliente.localidad": "Godoy Cruz"`).
-4. Lectura con proyeccion excluyendo `_id` (`{ _id: 0, codigo: 1, nombre: 1, precio: 1 }`).
-5. Lectura sobre arreglo con `$elemMatch` (`items: { $elemMatch: { cantidad: { $gte: 3 } } }`).
-6. Escritura con `$set` para actualizar `estado` y agregar `logistica`.
-7. Escritura con `$inc` atomico sobre `stock` de `REP-001`.
-8. Escritura con `countDocuments` previo y `deleteMany` para eliminacion verificada.
+![Consulta 8](docs/img/consulta8.png)
+- **Qué muestra:** Resultado de la consulta 8 / verificación posterior.
+- **Qué demuestra:** Validación final del estado de los documentos tras las operaciones.
 
-![Consultas MQL](docs/img/consultas-mql.png)
-*Que muestra y que demuestra:* Muestra la ejecucion de lecturas y escrituras MQL; demuestra filtros, proyecciones, operadores de arreglo y actualizaciones atomicas.
+![Consulta de productos con límite](docs/img/consulta-productos-limit.png)
+- **Qué muestra:** Consulta sobre `productos` aplicando límite de resultados.
+- **Qué demuestra:** Paginación/acotamiento de respuestas en consultas de catálogo.
 
-## 7. Bitacora del failover
+## 5. Puesta en marcha desde cero
+Pasos para levantar el entorno y ejecutar los scripts de forma reproducible:
 
-1. Ejecucion continua de `scripts/insercion-continua.js` escribiendo en `repuestos_express.latidos_failover` con `27017` como primario.
-2. Detencion del nodo `27017` y eleccion automatica de `27018` como nuevo primario con apoyo del arbitro `27019`.
-3. Continuidad operativa durante el failover y recuperacion del nodo `27017` al volver a levantarlo.
+1. Ubicar `mongosh.exe` y `mongod.exe` en el equipo:
+   `$msh = "C:\Users\Alejo\AppData\Local\Programs\mongosh\mongosh.exe"`
+   `$mongod = "C:\Program Files\MongoDB\Server\9.0\bin\mongod.exe"`
+2. Iniciar los 3 nodos del *replica set* (`27017`, `27018` y `27019`) usando sus respectivos archivos `.conf` en consolas separadas:
+   `& $mongod --config "C:\mongo-rs\repuestos-express\n1.conf"`
+   `& $mongod --config "C:\mongo-rs\repuestos-express\n2.conf"`
+   `& $mongod --config "C:\mongo-rs\repuestos-express\arb.conf"`
+3. Ejecutar los scripts del repositorio contra `rsRepuestos` reemplazando `<password>` por la contraseña configurada:
+   `& $msh "mongodb://app_repuestos:<password>@127.0.0.1:27017,127.0.0.1:27018/repuestos_express?authSource=repuestos_express&replicaSet=rsRepuestos" --file ".\scripts\consultas.js"`
 
-![Bitacora de failover](docs/img/failover-insercion.png)
-*Que muestra y que demuestra:* Muestra la insercion continua y el estado de los miembros de `rsRepuestos`; demuestra la continuidad ante caida del primario.
+## 6. Pruebas de *failover* y alta disponibilidad (`scripts/insercion-continua.js`)
+Simulación de caída del nodo primario mientras se ejecutan escrituras continuas con `ack=true` y reintentos automáticos del cliente.
 
-## 8. Transaccion ACID
+![Caída del nodo primario y reintentos](docs/img/caidaDelNodoPrimario1.png)
+- **Qué muestra:** Escrituras continuas (`ack=true`) seguidas de reintento ante la caída de un nodo.
+- **Qué demuestra:** Resiliencia del *driver*/*mongosh* y continuidad operativa frente a una caída de nodo.
 
-`scripts/transaccion.js` descuenta `stock` en `productos` y registra un documento en `pedidos` dentro de una sesion transaccional:
-- Con `commitTransaction()` persisten ambos cambios.
-- Ante un fallo previo al commit, `abortTransaction()` revierte los cambios y deja `stock` y cantidad de pedidos sin alterar.
+![Traspaso del primario](docs/img/TraspasoDelPrimario.png)
+- **Qué muestra:** Elección y promoción de un nuevo `PRIMARY` manteniendo el *replica set* operativo.
+- **Qué demuestra:** *Failover* automático con quórum conservado.
 
-![Transaccion ACID](docs/img/transaccion-acid.png)
-*Que muestra y que demuestra:* Muestra los valores de `ANTES` y `DESPUES` en escenarios de exito y fallo; demuestra atomicidad y rollback multi-documento.
+## 7. Transacciones ACID (`scripts/transaccion.js`)
+Prueba de atomicidad, consistencia, aislamiento y durabilidad al descontar stock de `REP-010` y registrar un pedido en dos escenarios: éxito (`commitTransaction()`) y fallo provocado (`abortTransaction()`).
 
-## 9. Reporte de seguridad
+![Estado previo de la transacción ACID](docs/img/pruebaACID1-0.png)
+- **Qué muestra:** Stock inicial de `REP-010` (`stock: 6`) y cantidad de pedidos previa (`12`).
+- **Qué demuestra:** El punto de partida exacto antes de ejecutar ambas transacciones.
 
-- `adminUser` (`root` en `admin`) para administracion y `app_repuestos` (`readWrite` en `repuestos_express`) bajo minimo privilegio.
-- El acceso sin credenciales es rechazado (`Command find requires authentication`) y `app_repuestos` no ejecuta comandos administrativos en `admin`.
-- `security.authorization: enabled` y `security.keyFile` protegen frente a servidores expuestos sin autenticacion y restringen la union al replica set.
+![Ejecución ACID y estado posterior](docs/img/pruebaACID1.png)
+- **Qué muestra:** Confirmación del primer escenario (`commitTransaction()`), reversión del segundo (`abortTransaction()`) y estado final (`stock: 5`, `Total pedidos despues: 13`).
+- **Qué demuestra:** Que los cambios se aplican como una unidad indivisible y que un error a mitad del flujo revierte por completo la segunda operación sin dejar datos corruptos.
 
-![Seguridad y autenticacion](docs/img/seguridad-acceso.png)
-*Que muestra y que demuestra:* Muestra el rechazo de acceso no autenticado y la separacion de roles; demuestra que la autenticacion y el minimo privilegio estan activos.
+## 8. Problemas encontrados y soluciones
+- **`BSONError: Invalid UTF-8 string in BSON document` al listar `rs.status()` en Windows:** se resolvió consultando campos puntuales mediante `db.hello()` y `rs.conf()`.
+- **Caída o detención de nodos durante pruebas de *failover* (`ECONNREFUSED`):** se verificó el nodo activo antes de consultar y se volvieron a levantar `n1.conf` / `n2.conf` para restaurar los 3 nodos.
+
+## 9. Limitaciones y mejoras futuras
+- Entorno ejecutado en localhost sobre una única máquina con 3 puertos; en producción conviene distribuir nodos en hosts/máquinas independientes.
+- Automatizar el levantamiento de servicios y la limpieza de datos de prueba para entornos de CI/CD.
 
 ## 10. Conclusiones
-
-El diseno documental, las consultas MQL, las transacciones ACID, el replica set y la seguridad por roles trabajan en conjunto para mantener la integridad y disponibilidad de los datos. Como mejoras futuras se pueden sumar validadores JSON Schema, indices compuestos para consultas frecuentes y pruebas automatizadas.
+El clúster `rsRepuestos` con autenticación, roles, consultas MQL, *failover* automático y transacciones ACID permite sostener operaciones críticas de inventario y pedidos con alta disponibilidad e integridad de datos.

@@ -1,27 +1,19 @@
-﻿// ============================================================================
-// scripts/insercion-continua.js
-// Inserta documentos de prueba de forma continua contra el replica set rsRepuestos
-// Uso: mongosh "mongodb://app_repuestos:CambiarPasswordApp123!@127.0.0.1:27017,127.0.0.1:27018/repuestos_express?replicaSet=rsRepuestos&authSource=repuestos_express" --file .\scripts\insercion-continua.js
-// Detener con Ctrl + C
-// ============================================================================
-
-const dbApp = db.getSiblingDB("repuestos_express");
+﻿const intervaloMs = 1500;
 let contador = 1;
 
-print("Iniciando inserción continua en repuestos_express.latidos_failover...");
+print("Iniciando inserción continua en rsRepuestos... Presioná Ctrl+C para detener.");
 
 while (true) {
   try {
-    const doc = {
-      secuencia: contador,
-      origen: "prueba_failover",
-      timestamp: new Date()
-    };
-    const res = dbApp.latidos_failover.insertOne(doc);
-    print(`[OK #${contador}] insertado id=${res.insertedId} a las ${new Date().toISOString()}`);
+    const res = db.latidos_failover.insertOne({
+      seq: contador,
+      origen: "insercion-continua.js",
+      fecha: new Date()
+    });
+    print("Insertado seq=" + contador + " | ack=" + res.acknowledged);
     contador++;
   } catch (err) {
-    print(`[ERROR #${contador}] ${err.message} — reintentando...`);
+    print("Reintentando tras evento de red/elección: " + err.message);
   }
-  sleep(1000);
+  sleep(intervaloMs);
 }
